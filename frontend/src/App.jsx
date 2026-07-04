@@ -43,6 +43,26 @@ function App() {
 
     const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
+    const getErrorMessage = async (response) => {
+      try {
+        const contentType = response.headers.get('content-type');
+        if (contentType && contentType.includes('application/json')) {
+          const data = await response.json();
+          return data.detail || 'An error occurred.';
+        } else {
+          const text = await response.text();
+          // Extract short text if it's an HTML page or fallback to status code
+          if (text.includes('<title>')) {
+            const match = text.match(/<title>([\s\S]*?)<\/title>/i);
+            if (match && match[1]) return match[1].trim();
+          }
+          return text.substring(0, 100).trim() || `Server error (${response.status} ${response.statusText})`;
+        }
+      } catch {
+        return `Server error (${response.status} ${response.statusText})`;
+      }
+    };
+
     try {
       // Run both summary and quiz generation in parallel
       const summaryPromise = fetch(`${apiBaseUrl}/summarize`, {
@@ -58,13 +78,13 @@ function App() {
       const [summaryResponse, quizResponse] = await Promise.all([summaryPromise, quizPromise]);
 
       if (!summaryResponse.ok) {
-        const errorData = await summaryResponse.json();
-        throw new Error(errorData.detail || 'Failed to generate summary.');
+        const errMsg = await getErrorMessage(summaryResponse);
+        throw new Error(`Summary: ${errMsg}`);
       }
 
       if (!quizResponse.ok) {
-        const errorData = await quizResponse.json();
-        throw new Error(errorData.detail || 'Failed to generate quiz.');
+        const errMsg = await getErrorMessage(quizResponse);
+        throw new Error(`Quiz: ${errMsg}`);
       }
 
       const summaryData = await summaryResponse.json();
