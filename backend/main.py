@@ -11,8 +11,8 @@ load_dotenv()
 # Also try loading from parent directory if backend was run from inside the backend/ folder
 load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env"))
 
-# Initialize Gemini API (support both GEMINI_API_KEY and GEMINI_AI_KEY)
-api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GEMINI_AI_KEY")
+# Initialize Gemini API (support GEMINI_API_KEY, GEMINI_AI_KEY, and GOOGLE_API_KEY)
+api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GEMINI_AI_KEY") or os.getenv("GOOGLE_API_KEY")
 if not api_key:
     print("Warning: API Key not found in environment variables.")
 else:
@@ -78,6 +78,17 @@ async def summarize_pdf(file: UploadFile = File(...)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"An error occurred: {str(e)}")
 
+from pydantic import BaseModel
+
+class QuizQuestion(BaseModel):
+    question: str
+    options: list[str]
+    answer: int
+    explanation: str
+
+class Quiz(BaseModel):
+    questions: list[QuizQuestion]
+
 @app.post("/generate-quiz")
 async def generate_quiz(file: UploadFile = File(...)):
     # Validate file type
@@ -107,17 +118,15 @@ async def generate_quiz(file: UploadFile = File(...)):
         prompt = (
             "You are an expert educator. Create a multiple-choice quiz based on the following text extracted from a PDF.\n"
             "Generate exactly 5 high-quality, relevant questions.\n"
-            "Return the output as a JSON array of objects. Each object MUST have these keys:\n"
-            "- 'question': the question text\n"
-            "- 'options': an array of 4 distinct options/choices\n"
-            "- 'answer': the index of the correct option in the options array (0, 1, 2, or 3)\n"
-            "- 'explanation': a short explanation of why that answer is correct\n\n"
             f"--- TEXT START ---\n{text}\n--- TEXT END ---"
         )
         
         response = model.generate_content(
             prompt,
-            generation_config={"response_mime_type": "application/json"}
+            generation_config={
+                "response_mime_type": "application/json",
+                "response_schema": Quiz
+            }
         )
         
         # Parse the JSON response
@@ -126,7 +135,7 @@ async def generate_quiz(file: UploadFile = File(...)):
         
         return {
             "filename": file.filename,
-            "quiz": quiz_data
+            "quiz": quiz_data.get("questions", [])
         }
         
     except HTTPException as he:
