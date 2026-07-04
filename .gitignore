@@ -1,0 +1,25 @@
+# Python virtual environment
+.venv/
+venv/
+ENV/
+
+# Node dependencies
+node_modules/
+frontend/node_modules/
+
+# Environment variables (secrets)
+.env
+backend/.env
+frontend/.env
+
+# Python cache files
+__pycache__/
+*.pyc
+
+# IDE configurations
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
