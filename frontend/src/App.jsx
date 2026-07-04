@@ -4,7 +4,12 @@ function App() {
   const [file, setFile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [summary, setSummary] = useState('');
+  const [quiz, setQuiz] = useState(null);
   const [error, setError] = useState('');
+  const [activeTab, setActiveTab] = useState('summary'); // 'summary' | 'quiz'
+  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
+  const [selectedAnswers, setSelectedAnswers] = useState({}); // { [questionIndex]: optionIndex }
+  const [quizFinished, setQuizFinished] = useState(false);
 
   const handleFileChange = (e) => {
     const selectedFile = e.target.files[0];
@@ -28,23 +33,46 @@ function App() {
     setLoading(true);
     setError('');
     setSummary('');
+    setQuiz(null);
+    setQuizFinished(false);
+    setCurrentQuestionIndex(0);
+    setSelectedAnswers({});
 
     const formData = new FormData();
     formData.append('file', file);
 
+    const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+
     try {
-      const response = await fetch('http://localhost:8000/summarize', {
+      // Run both summary and quiz generation in parallel
+      const summaryPromise = fetch(`${apiBaseUrl}/summarize`, {
         method: 'POST',
         body: formData,
       });
 
-      if (!response.ok) {
-        const errorData = await response.json();
+      const quizPromise = fetch(`${apiBaseUrl}/generate-quiz`, {
+        method: 'POST',
+        body: formData,
+      });
+
+      const [summaryResponse, quizResponse] = await Promise.all([summaryPromise, quizPromise]);
+
+      if (!summaryResponse.ok) {
+        const errorData = await summaryResponse.json();
         throw new Error(errorData.detail || 'Failed to generate summary.');
       }
 
-      const data = await response.json();
-      setSummary(data.summary);
+      if (!quizResponse.ok) {
+        const errorData = await quizResponse.json();
+        throw new Error(errorData.detail || 'Failed to generate quiz.');
+      }
+
+      const summaryData = await summaryResponse.json();
+      const quizData = await quizResponse.json();
+
+      setSummary(summaryData.summary);
+      setQuiz(quizData.quiz);
+      setActiveTab('summary');
     } catch (err) {
       setError(err.message || 'Something went wrong. Please try again.');
     } finally {
@@ -55,7 +83,12 @@ function App() {
   const handleReset = () => {
     setFile(null);
     setSummary('');
+    setQuiz(null);
     setError('');
+    setActiveTab('summary');
+    setCurrentQuestionIndex(0);
+    setSelectedAnswers({});
+    setQuizFinished(false);
   };
 
   const copyToClipboard = () => {
@@ -74,7 +107,7 @@ function App() {
             📚 AI Study Assistant
           </h1>
           <p className="text-slate-400 text-lg">
-            Upload notes or textbooks in PDF format to get comprehensive, AI-powered summaries in seconds.
+            Upload notes or textbooks in PDF format to get comprehensive, AI-powered summaries and quizzes in seconds.
           </p>
         </header>
 
@@ -123,7 +156,7 @@ function App() {
                     : 'bg-slate-800 text-slate-500 cursor-not-allowed'
                 }`}
               >
-                ⚡ Generate Smart Summary
+                ⚡ Generate Smart Summary & Quiz
               </button>
             </div>
           )}
@@ -134,43 +167,214 @@ function App() {
               <div className="w-16 h-16 border-4 border-indigo-500/30 border-t-indigo-400 rounded-full animate-spin"></div>
               <div className="text-center space-y-2">
                 <h3 className="text-xl font-semibold text-slate-200">Reading your document...</h3>
-                <p className="text-slate-400 text-sm animate-pulse">Gemini is extracting details and synthesizing a summary</p>
+                <p className="text-slate-400 text-sm animate-pulse">Gemini is extracting details, synthesizing summary, and crafting quiz questions</p>
               </div>
             </div>
           )}
 
-          {/* Results Summary State */}
+          {/* Results State (Summary & Quiz) */}
           {summary && (
             <div className="space-y-6">
+              {/* Header inside results */}
               <div className="flex items-center justify-between border-b border-slate-800 pb-4">
                 <div>
-                  <span className="text-xs font-semibold text-indigo-400 uppercase tracking-wider">Document Summary</span>
                   <h3 className="text-lg font-bold text-slate-200 truncate max-w-md">{file?.name}</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">Summary & Interactive Quiz ready</p>
                 </div>
                 <div className="flex gap-2">
-                  <button
-                    onClick={copyToClipboard}
-                    className="p-2.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-300 hover:text-white transition-colors duration-200 cursor-pointer"
-                    title="Copy Summary"
-                  >
-                    📋 Copy
-                  </button>
+                  {activeTab === 'summary' && (
+                    <button
+                      onClick={copyToClipboard}
+                      className="p-2 px-4 bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-300 hover:text-white transition-colors duration-200 cursor-pointer text-sm font-semibold flex items-center gap-1.5"
+                    >
+                      📋 Copy Summary
+                    </button>
+                  )}
                   <button
                     onClick={handleReset}
-                    className="p-2.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-300 hover:text-white transition-colors duration-200 cursor-pointer"
-                    title="Summarize another document"
+                    className="p-2 px-4 bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-300 hover:text-white transition-colors duration-200 cursor-pointer text-sm font-semibold flex items-center gap-1.5"
                   >
                     🔄 Reset
                   </button>
                 </div>
               </div>
 
-              {/* Scrollable Summary Box */}
-              <div className="bg-slate-950/50 border border-slate-800/80 rounded-2xl p-6 max-h-[500px] overflow-y-auto custom-scrollbar">
-                <div className="whitespace-pre-wrap text-slate-300 leading-relaxed text-sm md:text-base font-normal">
-                  {summary}
-                </div>
+              {/* Tab Selector */}
+              <div className="flex border-b border-slate-800/80 gap-6">
+                <button
+                  onClick={() => setActiveTab('summary')}
+                  className={`pb-3 text-sm font-bold tracking-wide transition-all border-b-2 uppercase ${
+                    activeTab === 'summary'
+                      ? 'border-indigo-500 text-indigo-400'
+                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  📝 Summary
+                </button>
+                <button
+                  onClick={() => setActiveTab('quiz')}
+                  className={`pb-3 text-sm font-bold tracking-wide transition-all border-b-2 uppercase ${
+                    activeTab === 'quiz'
+                      ? 'border-indigo-500 text-indigo-400'
+                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  🧠 Interactive Quiz
+                </button>
               </div>
+
+              {/* Tab Contents */}
+              {activeTab === 'summary' && (
+                <div className="bg-slate-950/50 border border-slate-800/80 rounded-2xl p-6 max-h-[500px] overflow-y-auto custom-scrollbar animate-fade-in">
+                  <div className="whitespace-pre-wrap text-slate-300 leading-relaxed text-sm md:text-base font-normal">
+                    {summary}
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'quiz' && (
+                <div className="space-y-6 animate-fade-in">
+                  {!quiz || quiz.length === 0 ? (
+                    <div className="text-center py-8 text-slate-400">
+                      Generating quiz questions...
+                    </div>
+                  ) : quizFinished ? (
+                    /* Scorecard Screen */
+                    <div className="bg-slate-950/40 border border-slate-800/80 rounded-2xl p-8 text-center space-y-6">
+                      <div className="space-y-2">
+                        <div className="text-5xl">🏆</div>
+                        <h4 className="text-2xl font-bold">Quiz Completed!</h4>
+                        <p className="text-slate-400 text-sm">Review your results below</p>
+                      </div>
+                      
+                      {/* Score Circle */}
+                      <div className="w-32 h-32 mx-auto bg-gradient-to-tr from-indigo-600 to-purple-600 rounded-full flex flex-col items-center justify-center shadow-lg shadow-indigo-500/20">
+                        <span className="text-3xl font-extrabold">
+                          {Object.keys(selectedAnswers).reduce((acc, qIdx) => {
+                            return acc + (selectedAnswers[qIdx] === quiz[qIdx].answer ? 1 : 0);
+                          }, 0)}
+                        </span>
+                        <span className="text-xs font-semibold uppercase opacity-85">out of {quiz.length}</span>
+                      </div>
+
+                      {/* Review List */}
+                      <div className="text-left space-y-4 max-h-[300px] overflow-y-auto pr-2 custom-scrollbar">
+                        {quiz.map((q, idx) => {
+                          const isCorrect = selectedAnswers[idx] === q.answer;
+                          return (
+                            <div key={idx} className={`p-4 rounded-xl border ${isCorrect ? 'bg-emerald-950/20 border-emerald-900/50' : 'bg-rose-950/20 border-rose-900/50'}`}>
+                              <p className="font-semibold text-sm text-slate-200">{idx + 1}. {q.question}</p>
+                              <p className="text-xs mt-2 text-slate-400">
+                                <span className="font-medium text-slate-300">Your Answer:</span> {q.options[selectedAnswers[idx]]} 
+                                {isCorrect ? ' ✅' : ` ❌ (Correct: ${q.options[q.answer]})`}
+                              </p>
+                              <p className="text-xs mt-1 text-slate-400 italic font-light"><span className="font-medium text-slate-300">Why:</span> {q.explanation}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        onClick={() => {
+                          setSelectedAnswers({});
+                          setCurrentQuestionIndex(0);
+                          setQuizFinished(false);
+                        }}
+                        className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-white text-sm font-semibold transition-colors duration-200 cursor-pointer shadow-lg shadow-indigo-600/10"
+                      >
+                        Try Again
+                      </button>
+                    </div>
+                  ) : (
+                    /* Question Screen */
+                    <div className="space-y-6">
+                      {/* Progress bar */}
+                      <div className="space-y-2">
+                        <div className="flex justify-between text-xs text-slate-400 font-semibold uppercase tracking-wider">
+                          <span>Question {currentQuestionIndex + 1} of {quiz.length}</span>
+                          <span>{Math.round(((currentQuestionIndex + 1) / quiz.length) * 100)}% Complete</span>
+                        </div>
+                        <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                          <div 
+                            className="h-full bg-gradient-to-r from-blue-500 to-indigo-500 transition-all duration-300"
+                            style={{ width: `${((currentQuestionIndex + 1) / quiz.length) * 100}%` }}
+                          ></div>
+                        </div>
+                      </div>
+
+                      {/* Question box */}
+                      <div className="bg-slate-950/30 border border-slate-800 rounded-2xl p-6">
+                        <h4 className="text-lg font-semibold text-slate-100 leading-snug">
+                          {quiz[currentQuestionIndex].question}
+                        </h4>
+                      </div>
+
+                      {/* Options Grid */}
+                      <div className="grid grid-cols-1 gap-3">
+                        {quiz[currentQuestionIndex].options.map((option, idx) => {
+                          const isSelected = selectedAnswers[currentQuestionIndex] === idx;
+                          const hasAnswered = selectedAnswers[currentQuestionIndex] !== undefined;
+                          const isCorrectOption = quiz[currentQuestionIndex].answer === idx;
+
+                          let optionStyle = "border-slate-800 hover:border-slate-700 bg-slate-950/20 text-slate-300 hover:bg-slate-950/40";
+                          if (hasAnswered) {
+                            if (isCorrectOption) {
+                              optionStyle = "bg-emerald-950/40 border-emerald-500 text-emerald-300 shadow-md shadow-emerald-950/10";
+                            } else if (isSelected) {
+                              optionStyle = "bg-rose-950/40 border-rose-500 text-rose-300 shadow-md shadow-rose-950/10";
+                            } else {
+                              optionStyle = "border-slate-900 bg-slate-950/5 text-slate-600 opacity-60";
+                            }
+                          }
+
+                          return (
+                            <button
+                              key={idx}
+                              disabled={hasAnswered}
+                              onClick={() => setSelectedAnswers({ ...selectedAnswers, [currentQuestionIndex]: idx })}
+                              className={`w-full text-left p-4 rounded-xl border text-sm font-medium transition-all duration-200 flex items-center justify-between ${optionStyle} ${!hasAnswered ? 'cursor-pointer active:scale-[0.995]' : 'cursor-default'}`}
+                            >
+                              <span>{option}</span>
+                              {hasAnswered && isCorrectOption && <span className="text-emerald-400">✓</span>}
+                              {hasAnswered && isSelected && !isCorrectOption && <span className="text-rose-400">✗</span>}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Explanation & Navigation */}
+                      {selectedAnswers[currentQuestionIndex] !== undefined && (
+                        <div className="space-y-4 animate-fade-in">
+                          <div className="bg-slate-950/40 border border-slate-800/80 rounded-xl p-4">
+                            <span className="text-xs font-semibold text-indigo-400 uppercase tracking-wider block mb-1">Explanation</span>
+                            <p className="text-sm text-slate-300 font-light leading-relaxed">
+                              {quiz[currentQuestionIndex].explanation}
+                            </p>
+                          </div>
+
+                          <div className="flex justify-end">
+                            {currentQuestionIndex < quiz.length - 1 ? (
+                              <button
+                                onClick={() => setCurrentQuestionIndex(currentQuestionIndex + 1)}
+                                className="px-6 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold rounded-xl transition-all duration-300 flex items-center gap-2 cursor-pointer shadow-lg shadow-indigo-600/10 active:scale-95"
+                              >
+                                Next Question ➔
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => setQuizFinished(true)}
+                                className="px-6 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold rounded-xl transition-all duration-300 flex items-center gap-2 cursor-pointer shadow-lg shadow-indigo-600/10 active:scale-95"
+                              >
+                                View Results 🏆
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
